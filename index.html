@@ -1,0 +1,1673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HIDESEK — 3D Hide & Seek</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Ccircle cx='34' cy='15' r='9' fill='%23fde68a' stroke='%23f59e0b' stroke-width='2'/%3E%3Ccircle cx='31' cy='13.5' r='1.3' fill='%230f172a'/%3E%3Ccircle cx='37' cy='13.5' r='1.3' fill='%230f172a'/%3E%3Cpath d='M30.5 17.5 Q34 21 37.5 17.5' stroke='%230f172a' stroke-width='1.8' fill='none' stroke-linecap='round'/%3E%3Cline x1='33' y1='24' x2='30' y2='40' stroke='%2310b981' stroke-width='5' stroke-linecap='round'/%3E%3Cline x1='32' y1='27' x2='20' y2='36' stroke='%2334d399' stroke-width='3.5' stroke-linecap='round'/%3E%3Cline x1='32' y1='27' x2='44' y2='33' stroke='%2334d399' stroke-width='3.5' stroke-linecap='round'/%3E%3Cline x1='30' y1='40' x2='20' y2='55' stroke='%2338bdf8' stroke-width='4' stroke-linecap='round'/%3E%3Cline x1='30' y1='40' x2='43' y2='53' stroke='%2338bdf8' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0f172a;
+      font-family: 'Inter', sans-serif;
+    }
+    .font-display { font-family: 'Fredoka', sans-serif; }
+    canvas#gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    /* Custom Arcade Button Styles */
+    .btn-arcade {
+      transition: transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.12s ease, filter 0.12s ease;
+    }
+    .btn-arcade:hover {
+      transform: translateY(-2px) scale(1.02);
+      filter: brightness(1.08);
+    }
+    .btn-arcade:active {
+      transform: translateY(2px) scale(0.98);
+    }
+    /* Blindfold overlay for seeker countdown */
+    .blindfold-vignette {
+      background: radial-gradient(circle at center, rgba(15,23,42,0.88) 0%, rgba(2,6,23,0.98) 70%);
+      backdrop-filter: blur(18px);
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.9); opacity: 0.9; }
+      50% { transform: scale(1.08); opacity: 0.45; }
+      100% { transform: scale(0.9); opacity: 0.9; }
+    }
+    .animate-pulse-ring { animation: pulse-ring 1.6s infinite ease-in-out; }
+    /* Glassmorphism HUD */
+    .hud-glass {
+      background: rgba(15, 23, 42, 0.68);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    }
+    /* Touch Controls */
+    .touch-btn {
+      background: rgba(15, 23, 42, 0.55);
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      backdrop-filter: blur(6px);
+      touch-action: manipulation;
+    }
+    .touch-btn:active {
+      background: rgba(56, 189, 248, 0.5);
+      border-color: rgba(56, 189, 248, 0.9);
+    }
+  </style>
+</head>
+<body class="text-white">
+  <!-- Fullscreen 3D Canvas -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Seeker Counting / Blindfold Overlay -->
+  <div id="blindfoldOverlay" class="hidden fixed inset-0 z-20 blindfold-vignette flex flex-col items-center justify-center pointer-events-none">
+    <div class="text-amber-400 font-display text-xl md:text-2xl tracking-widest uppercase mb-2">Counting to 30</div>
+    <div id="blindfoldCount" class="font-display text-8xl md:text-9xl font-bold text-white drop-shadow-[0_0_30px_rgba(251,191,36,0.5)]">30</div>
+    <p class="mt-4 text-slate-300 text-sm md:text-base max-w-md text-center px-6">
+      10 hiders are scattering across the 5,424 × 5,424 world. Keep your eyes closed until the whistle blows!
+    </p>
+  </div>
+
+  <!-- Pointer Lock Prompt (subtle, when playing on desktop without lock) -->
+  <div id="pointerPrompt" class="hidden fixed top-24 left-1/2 -translate-x-1/2 z-20 hud-glass px-4 py-2 rounded-full text-xs md:text-sm font-medium text-sky-200 pointer-events-none">
+    Click screen to lock mouse look (or drag) • Press ESC to unlock
+  </div>
+
+  <!-- Alert / Status Toast -->
+  <div id="statusToast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-30 px-5 py-2 rounded-full font-display text-sm md:text-base font-semibold shadow-2xl border border-white/20 pointer-events-none transition-all duration-300">
+  </div>
+
+  <!-- Red Danger Vignette (Hider mode when seeker is close) -->
+  <div id="dangerVignette" class="fixed inset-0 pointer-events-none z-10 opacity-0 transition-opacity duration-200" style="box-shadow: inset 0 0 120px rgba(239, 68, 68, 0.85);"></div>
+
+  <!-- Blend / Camouflage Self-View Vignette -->
+  <div id="blendVignette" class="fixed inset-0 pointer-events-none z-10 opacity-0 transition-opacity duration-300" style="box-shadow: inset 0 0 110px rgba(52, 211, 153, 0.55); background: rgba(16, 185, 129, 0.06);"></div>
+
+  <!-- Crosshair -->
+  <div id="crosshair" class="hidden fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
+    <div class="w-2 h-2 rounded-full bg-white/80 ring-2 ring-slate-900/60"></div>
+  </div>
+
+  <!-- ================= TITLE SCREEN ================= -->
+  <div id="titleScreen" class="fixed inset-0 z-40 flex flex-col items-center justify-center p-4 bg-gradient-to-b from-slate-900/75 via-slate-900/55 to-slate-950/85 backdrop-blur-sm">
+    <div class="w-full max-w-xl text-center">
+      <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-white/20 text-xs font-bold tracking-widest uppercase text-amber-300 mb-4">
+        <span>5,424 × 5,424 Open World</span>
+        <span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span>
+        <span>10 Rounds</span>
+      </div>
+
+      <h1 class="font-display text-6xl sm:text-7xl md:text-8xl font-bold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-orange-400 to-rose-400 drop-shadow-[0_6px_24px_rgba(251,146,60,0.45)] mb-2">
+        HIDESEK
+      </h1>
+      <p class="text-slate-200 text-sm sm:text-base md:text-lg mb-8 max-w-md mx-auto">
+        Hide with 9 other players across 10 escalating rounds, or count to 30 and hunt them all down.
+      </p>
+
+      <!-- Mode Selection Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+        <button id="selectHiderBtn" class="btn-arcade text-left p-5 rounded-2xl border-2 border-emerald-400 bg-emerald-500/20 shadow-[0_0_25px_rgba(16,185,129,0.28)] cursor-pointer">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-2xl">🌲</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-400/25 text-emerald-200">10 Rounds</span>
+          </div>
+          <div class="font-display text-xl font-bold text-white">HIDER MODE</div>
+          <p class="text-xs text-emerald-100/80 mt-1">Hide with 9 AI hiders while the Seeker counts to 30. Harder every round!</p>
+        </button>
+
+        <button id="selectSeekerBtn" class="btn-arcade text-left p-5 rounded-2xl border-2 border-white/15 bg-slate-800/60 hover:border-rose-400/60 cursor-pointer">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-2xl">🔍</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-400/20 text-rose-200">Hunter</span>
+          </div>
+          <div class="font-display text-xl font-bold text-white">SEEKER MODE</div>
+          <p class="text-xs text-slate-300 mt-1">Count to 30 blindfolded, then track down all 10 AI hiders using radar pings.</p>
+        </button>
+      </div>
+
+      <!-- Play & Audio Row -->
+      <div class="flex items-center justify-center gap-3 mb-4">
+        <button id="select1PBtn" class="btn-arcade px-5 py-2 rounded-xl border-2 border-sky-400 bg-sky-500/25 text-sky-100 font-display text-sm font-bold cursor-pointer">
+          1 PLAYER
+        </button>
+        <button id="select2PBtn" class="btn-arcade px-5 py-2 rounded-xl border-2 border-white/15 bg-slate-800/60 text-slate-300 font-display text-sm font-bold cursor-pointer">
+          2 PLAYER (SPLIT)
+        </button>
+      </div>
+
+      <div class="flex items-center justify-center gap-3">
+        <button id="playBtn" class="btn-arcade px-10 py-4 rounded-2xl bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 text-slate-950 font-display text-2xl font-bold shadow-[0_8px_30px_rgba(249,115,22,0.45)] cursor-pointer">
+          PLAY NOW
+        </button>
+        <button id="titleMuteBtn" class="btn-arcade p-4 rounded-2xl hud-glass text-xl cursor-pointer" title="Toggle Sound">
+          🔊
+        </button>
+      </div>
+
+      <!-- Controls Mini-Legend -->
+      <div class="mt-7 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] sm:text-xs text-slate-300/90">
+        <span><kbd class="px-1.5 py-0.5 rounded bg-white/15 font-semibold">WASD</kbd> P1 Move</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-white/15 font-semibold">C/B</kbd> P1 Hide/Blend</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-white/15 font-semibold">Arrows</kbd> P2 Move</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-white/15 font-semibold">M/Enter</kbd> P2 Hide/Blend</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-white/15 font-semibold">Mouse</kbd> Look</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Split-screen divider for 2-Player mode -->
+  <div id="splitDivider" class="hidden fixed top-0 bottom-0 left-1/2 -translate-x-1/2 w-1 bg-white/40 z-20 pointer-events-none"></div>
+
+  <!-- ================= HUD ================= -->
+  <div id="hud" class="hidden fixed inset-0 z-20 pointer-events-none">
+    <!-- Top Left: Mode & Round -->
+    <div class="absolute top-3 left-3 sm:top-4 sm:left-4 flex flex-col gap-2">
+      <div class="hud-glass rounded-2xl px-4 py-2.5 flex items-center gap-3">
+        <div id="hudModeBadge" class="px-2.5 py-1 rounded-lg bg-emerald-500/25 text-emerald-300 font-display font-bold text-xs tracking-wider uppercase">
+          HIDER
+        </div>
+        <div class="text-sm sm:text-base font-bold">
+          Round <span id="hudRound" class="text-amber-300">1</span><span class="text-slate-400"> / 10</span>
+        </div>
+      </div>
+      <div class="hud-glass rounded-xl px-3.5 py-1.5 flex items-center gap-2 text-xs sm:text-sm font-semibold">
+        <span>Hiders Left:</span>
+        <span id="hudAlive" class="text-emerald-300 font-bold text-base">10</span>
+        <span class="text-slate-400">/ 10</span>
+      </div>
+      <!-- Seeker Radar Proximity Badge -->
+      <div id="hudRadarHint" class="hidden hud-glass rounded-xl px-3.5 py-1.5 text-xs sm:text-sm font-bold flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse"></span>
+        <span id="hudRadarText">Scanning...</span>
+      </div>
+    </div>
+
+    <!-- Top Center: Timer -->
+    <div class="absolute top-3 left-1/2 -translate-x-1/2 sm:top-4 hud-glass rounded-2xl px-5 py-2 text-center min-w-[140px]">
+      <div id="hudPhaseLabel" class="text-[10px] sm:text-xs font-bold uppercase tracking-widest text-amber-300">HIDING TIME</div>
+      <div id="hudTimer" class="font-display text-2xl sm:text-3xl font-bold leading-none mt-0.5 tabular-nums">00:30</div>
+    </div>
+
+    <!-- Top Right: Audio & Menu -->
+    <div class="absolute top-3 right-3 sm:top-4 sm:right-4 flex items-center gap-2 pointer-events-auto">
+      <button id="hudMuteBtn" class="btn-arcade hud-glass w-11 h-11 rounded-xl flex items-center justify-center text-lg cursor-pointer" title="Toggle Sound">🔊</button>
+      <button id="hudMenuBtn" class="btn-arcade hud-glass px-3.5 h-11 rounded-xl flex items-center justify-center text-xs font-bold uppercase tracking-wider cursor-pointer">Menu</button>
+    </div>
+
+    <!-- Bottom Left: Stamina, Crouch, Blend & Coordinates -->
+    <div class="absolute bottom-3 left-3 sm:bottom-4 sm:left-4 flex flex-col gap-2 w-48 sm:w-56">
+      <!-- Blend Button (Hider Mode) -->
+      <button id="hudBlendBtn" class="hidden pointer-events-auto btn-arcade hud-glass rounded-2xl px-3.5 py-2 flex items-center justify-between text-xs font-bold uppercase tracking-wider border border-emerald-400/40 text-emerald-200 cursor-pointer">
+        <span class="flex items-center gap-2">
+          <span>🫧</span>
+          <span id="hudBlendLabel">BLEND (B)</span>
+        </span>
+        <span id="hudBlendPct" class="font-mono text-emerald-300">100%</span>
+      </button>
+      <div class="hud-glass rounded-2xl px-3.5 py-2.5">
+        <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider mb-1.5">
+          <span class="text-sky-300">Stamina</span>
+          <span id="hudCrouchBadge" class="hidden text-emerald-300">HIDDEN</span>
+        </div>
+        <div class="w-full h-2.5 rounded-full bg-slate-800/90 overflow-hidden">
+          <div id="hudStaminaBar" class="h-full bg-gradient-to-r from-sky-400 to-emerald-400 rounded-full transition-all duration-75" style="width: 100%;"></div>
+        </div>
+      </div>
+      <div class="hud-glass rounded-xl px-3 py-1 text-[11px] text-slate-300 font-mono flex items-center justify-between">
+        <span id="hudCoords">X: 0  Z: 0</span>
+        <span id="hudCompass" class="text-amber-300 font-bold">N</span>
+      </div>
+    </div>
+
+    <!-- Bottom Right: Minimap -->
+    <div class="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 hud-glass rounded-2xl p-1.5">
+      <canvas id="minimapCanvas" width="160" height="160" class="w-32 h-32 sm:w-40 sm:h-40 rounded-xl block"></canvas>
+      <div class="text-[10px] text-center text-slate-400 font-semibold mt-1 tracking-wider uppercase">Map 5,424m</div>
+    </div>
+
+    <!-- Mobile / Touch Quick Controls (only shown on touch devices) -->
+    <div id="touchControls" class="hidden fixed bottom-36 left-4 right-4 flex justify-between items-end pointer-events-none">
+      <div class="grid grid-cols-3 gap-1.5 pointer-events-auto">
+        <div></div>
+        <button data-key="KeyW" class="touch-btn w-12 h-12 rounded-xl font-bold text-lg">▲</button>
+        <div></div>
+        <button data-key="KeyA" class="touch-btn w-12 h-12 rounded-xl font-bold text-lg">◀</button>
+        <button data-key="KeyS" class="touch-btn w-12 h-12 rounded-xl font-bold text-lg">▼</button>
+        <button data-key="KeyD" class="touch-btn w-12 h-12 rounded-xl font-bold text-lg">▶</button>
+      </div>
+      <div class="flex flex-col gap-2 pointer-events-auto">
+        <button id="touchJumpBtn" class="touch-btn px-4 h-12 rounded-xl font-bold text-xs uppercase tracking-wider">Jump</button>
+        <button id="touchCrouchBtn" class="touch-btn px-4 h-12 rounded-xl font-bold text-xs uppercase tracking-wider">Hide</button>
+        <button id="touchBlendBtn" class="touch-btn px-4 h-12 rounded-xl font-bold text-xs uppercase tracking-wider text-emerald-300 border-emerald-400/50">Blend</button>
+        <button id="touchSprintBtn" class="touch-btn px-4 h-12 rounded-xl font-bold text-xs uppercase tracking-wider">Run</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= ROUND CLEAR / GAME OVER MODAL ================= -->
+  <div id="endModal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
+    <div class="w-full max-w-md hud-glass rounded-3xl p-7 text-center border border-white/20">
+      <div id="endEmoji" class="text-6xl mb-3">🏆</div>
+      <h2 id="endTitle" class="font-display text-4xl font-bold mb-2 text-white">ROUND CLEAR!</h2>
+      <p id="endSubtitle" class="text-slate-300 text-sm sm:text-base mb-6">
+        You survived Round 1! Next round gets faster and smarter.
+      </p>
+      <div id="endStats" class="grid grid-cols-2 gap-3 mb-6 text-sm">
+        <div class="bg-slate-900/60 rounded-2xl p-3">
+          <div class="text-slate-400 text-xs uppercase font-bold">Round</div>
+          <div id="endStatRound" class="font-display text-2xl text-amber-300 font-bold">1 / 10</div>
+        </div>
+        <div class="bg-slate-900/60 rounded-2xl p-3">
+          <div class="text-slate-400 text-xs uppercase font-bold">Hiders Left</div>
+          <div id="endStatAlive" class="font-display text-2xl text-emerald-300 font-bold">7 / 10</div>
+        </div>
+      </div>
+      <div class="flex flex-col sm:flex-row gap-3 justify-center">
+        <button id="nextRoundBtn" class="btn-arcade px-7 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-500 text-slate-950 font-display text-lg font-bold cursor-pointer">
+          NEXT ROUND
+        </button>
+        <button id="returnMenuBtn" class="btn-arcade px-7 py-3.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-display text-lg font-bold cursor-pointer">
+          MAIN MENU
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // ============================================================
+      // 1. CONSTANTS & GAME STATE
+      // ============================================================
+      const WORLD_SIZE = 5424;
+      const HALF_WORLD = WORLD_SIZE / 2; // 2712
+      const MAX_ROUNDS = 10;
+      const HIDE_TIME = 30; // Seeker always counts to 30
+      const TOTAL_HIDERS = 10; // In Hider mode: 1 player + 9 AI. In Seeker mode: 10 AI.
+
+      const state = {
+        screen: 'title', // 'title' | 'playing' | 'ended'
+        mode: 'hider',   // 'hider' | 'seeker'
+        playerCount: 1,  // 1 | 2
+        round: 1,
+        phase: 'hiding', // 'hiding' | 'seeking'
+        timer: HIDE_TIME,
+        muted: false,
+        stamina: 100,
+        isCrouching: false,
+        isSprinting: false,
+        isBlended: false,
+        blendEnergy: 100,
+        pointerLocked: false,
+        aliveHiders: TOTAL_HIDERS,
+        lastPingTime: 0,
+        pingPulsePos: null,
+        pingPulseAlpha: 0,
+        footstepAccum: 0,
+        lastTickSecond: -1,
+      };
+
+      // Input state
+      const keys = {};
+      let yaw = 0;
+      let pitch = 0;
+      let isDragging = false;
+      let lastMouseX = 0;
+      let lastMouseY = 0;
+
+      // Physics / Player state
+      const player = {
+        pos: new THREE.Vector3(0, 0, 80),
+        vel: new THREE.Vector3(0, 0, 0),
+        onGround: true,
+        radius: 1.6,
+        eyeHeightStand: 5.5,
+        eyeHeightCrouch: 2.8,
+        currentEyeHeight: 5.5,
+        mesh: null,
+      };
+
+      const player2 = {
+        pos: new THREE.Vector3(14, 0, 80),
+        vel: new THREE.Vector3(0, 0, 0),
+        onGround: true,
+        radius: 1.6,
+        isCrouching: false,
+        isBlended: false,
+        blendEnergy: 100,
+        yaw: Math.PI,
+        mesh: null,
+        alive: true,
+      };
+
+      // World Entities
+      let obstacles = []; // { x, z, hw, hd, h, type, color } for AABB collision & minimap
+      let aiHiders = [];  // Array of hider NPC objects
+      let aiSeeker = null;
+      let worldGroup = null;
+
+      // ============================================================
+      // 2. AUDIO ENGINE (Web Audio API)
+      // ============================================================
+      let audioCtx = null;
+      function ensureAudio() {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) audioCtx = new AC();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+      }
+
+      function playTone(freq, duration = 0.12, type = 'sine', volume = 0.12, slideTo = null) {
+        if (state.muted) return;
+        try {
+          ensureAudio();
+          if (!audioCtx) return;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+          if (slideTo !== null) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), audioCtx.currentTime + duration);
+          }
+          gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start();
+          osc.stop(audioCtx.currentTime + duration);
+        } catch (e) {}
+      }
+
+      function sfxTick(urgent = false) {
+        playTone(urgent ? 880 : 520, urgent ? 0.12 : 0.06, urgent ? 'square' : 'triangle', urgent ? 0.1 : 0.06);
+      }
+      function sfxWhistle() {
+        playTone(720, 0.28, 'sine', 0.15, 1180);
+        setTimeout(() => playTone(1180, 0.35, 'sine', 0.14, 920), 180);
+      }
+      function sfxCatch() {
+        playTone(580, 0.12, 'sawtooth', 0.12, 920);
+        setTimeout(() => playTone(920, 0.22, 'triangle', 0.14, 1280), 90);
+      }
+      function sfxLose() {
+        playTone(360, 0.25, 'sawtooth', 0.14, 180);
+        setTimeout(() => playTone(200, 0.45, 'sawtooth', 0.14, 95), 180);
+      }
+      function sfxWin() {
+        [523, 659, 784, 1046].forEach((n, i) => {
+          setTimeout(() => playTone(n, 0.24, 'triangle', 0.13), i * 110);
+        });
+      }
+      function sfxPing() {
+        playTone(1040, 0.18, 'sine', 0.08, 660);
+      }
+      function sfxFootstep() {
+        playTone(95 + Math.random() * 25, 0.05, 'triangle', 0.03, 55);
+      }
+
+      // ============================================================
+      // 3. THREE.JS SCENE SETUP
+      // ============================================================
+      const canvas = document.getElementById('gameCanvas');
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x8ec5fc);
+      // Distance fog gives atmosphere and keeps the massive 5,424 world fast
+      scene.fog = new THREE.FogExp2(0x9ecbf7, 0.00095);
+
+      const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.5, 2200);
+      camera.rotation.order = 'YXZ';
+      camera.up.set(0, 1, 0);
+      camera.rotation.z = 0;
+      scene.add(camera);
+
+      const camera2 = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.5, 2200);
+      camera2.rotation.order = 'YXZ';
+      camera2.up.set(0, 1, 0);
+      camera2.rotation.z = 0;
+      scene.add(camera2);
+
+      // Lighting
+      const hemiLight = new THREE.HemisphereLight(0xdff2ff, 0x3b6e3f, 0.85);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xfff4d6, 1.15);
+      dirLight.position.set(420, 680, 320);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 1024;
+      dirLight.shadow.mapSize.height = 1024;
+      dirLight.shadow.camera.near = 50;
+      dirLight.shadow.camera.far = 1800;
+      const sBound = 420;
+      dirLight.shadow.camera.left = -sBound;
+      dirLight.shadow.camera.right = sBound;
+      dirLight.shadow.camera.top = sBound;
+      dirLight.shadow.camera.bottom = -sBound;
+      scene.add(dirLight);
+
+      // ============================================================
+      // 4. DETERMINISTIC RANDOM & WORLD BUILDER (5,424 × 5,424)
+      // ============================================================
+      function createRng(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return () => (s = (s * 16807) % 2147483647) / 2147483647;
+      }
+
+      function addObstacleBox(x, z, w, h, d, color, type, parent) {
+        const geo = new THREE.BoxGeometry(w, h, d);
+        const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0.05 });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(x, h / 2, z);
+        mesh.castShadow = type === 'building' || type === 'house' || type === 'wall';
+        mesh.receiveShadow = true;
+        parent.add(mesh);
+
+        obstacles.push({ x, z, hw: w / 2, hd: d / 2, h, type, color: '#' + new THREE.Color(color).getHexString() });
+        return mesh;
+      }
+
+      function buildWorld() {
+        if (worldGroup) {
+          scene.remove(worldGroup);
+        }
+        worldGroup = new THREE.Group();
+        obstacles = [];
+
+        const rng = createRng(542410);
+
+        // Ground Plane (5,424 x 5,424)
+        const groundGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 1, 1);
+        const groundMat = new THREE.MeshStandardMaterial({ color: 0x4d8b47, roughness: 0.96, metalness: 0.02 });
+        const ground = new THREE.Mesh(groundGeo, groundMat);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        worldGroup.add(ground);
+
+        // Subtle Roads / Paths crisscrossing from center plaza
+        const roadMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9 });
+        const roadEW = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_SIZE, 36), roadMat);
+        roadEW.rotation.x = -Math.PI / 2;
+        roadEW.position.y = 0.06;
+        roadEW.receiveShadow = true;
+        worldGroup.add(roadEW);
+
+        const roadNS = new THREE.Mesh(new THREE.PlaneGeometry(36, WORLD_SIZE), roadMat);
+        roadNS.rotation.x = -Math.PI / 2;
+        roadNS.position.y = 0.06;
+        roadNS.receiveShadow = true;
+        worldGroup.add(roadNS);
+
+        // Center Spawn Plaza Ring
+        const plaza = new THREE.Mesh(
+          new THREE.CylinderGeometry(58, 60, 0.25, 32),
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 })
+        );
+        plaza.position.y = 0.1;
+        plaza.receiveShadow = true;
+        worldGroup.add(plaza);
+
+        // Boundary Walls at ±2,712
+        const wallH = 120;
+        const wallThick = 24;
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 });
+        const wallData = [
+          [0, -HALF_WORLD, WORLD_SIZE + wallThick, wallThick],
+          [0, HALF_WORLD, WORLD_SIZE + wallThick, wallThick],
+          [-HALF_WORLD, 0, wallThick, WORLD_SIZE],
+          [HALF_WORLD, 0, wallThick, WORLD_SIZE],
+        ];
+        wallData.forEach(([wx, wz, ww, wd]) => {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(ww, wallH, wd), wallMat);
+          m.position.set(wx, wallH / 2, wz);
+          worldGroup.add(m);
+        });
+
+        // Sky Dome (soft gradient feel via large back-side sphere)
+        const skyGeo = new THREE.SphereGeometry(2050, 24, 16);
+        const skyMat = new THREE.MeshBasicMaterial({ color: 0x87ceeb, side: THREE.BackSide, fog: false });
+        const sky = new THREE.Mesh(skyGeo, skyMat);
+        worldGroup.add(sky);
+
+        // Decorative Sun
+        const sun = new THREE.Mesh(
+          new THREE.SphereGeometry(85, 16, 16),
+          new THREE.MeshBasicMaterial({ color: 0xfff0a3, fog: false })
+        );
+        sun.position.set(950, 1200, 750);
+        worldGroup.add(sun);
+
+        // Helper to avoid spawning right on center plaza or roads
+        function isClear(x, z, pad = 28) {
+          if (Math.hypot(x, z) < 90 + pad) return false;
+          if (Math.abs(x) < 26 + pad || Math.abs(z) < 26 + pad) return false;
+          if (Math.abs(x) > HALF_WORLD - 90 || Math.abs(z) > HALF_WORLD - 90) return false;
+          return true;
+        }
+
+        // 1. Buildings & Houses (spread across the 5,424 x 5,424 world)
+        const buildingColors = [0xd6d3d1, 0xe2e8f0, 0xfde68a, 0xfecaca, 0xbfdbfe, 0x94a3b8, 0xcbd5e1];
+        const roofColors = [0x9a3412, 0x475569, 0x7f1d1d, 0x1e3a8a, 0x3f6212];
+
+        for (let i = 0; i < 85; i++) {
+          const x = (rng() * 2 - 1) * (HALF_WORLD - 160);
+          const z = (rng() * 2 - 1) * (HALF_WORLD - 160);
+          if (!isClear(x, z, 40)) continue;
+
+          const w = 36 + rng() * 58;
+          const d = 36 + rng() * 58;
+          const h = 22 + rng() * 52;
+          const col = buildingColors[Math.floor(rng() * buildingColors.length)];
+          addObstacleBox(x, z, w, h, d, col, 'building', worldGroup);
+
+          // Roof cap
+          const roofCol = roofColors[Math.floor(rng() * roofColors.length)];
+          const roof = new THREE.Mesh(
+            new THREE.BoxGeometry(w + 4, 4.5, d + 4),
+            new THREE.MeshStandardMaterial({ color: roofCol, roughness: 0.78 })
+          );
+          roof.position.set(x, h + 2.25, z);
+          worldGroup.add(roof);
+        }
+
+        // 2. Walls & Cover Barriers (great for juking & hiding)
+        for (let i = 0; i < 110; i++) {
+          const x = (rng() * 2 - 1) * (HALF_WORLD - 120);
+          const z = (rng() * 2 - 1) * (HALF_WORLD - 120);
+          if (!isClear(x, z, 18)) continue;
+          const horiz = rng() > 0.5;
+          const w = horiz ? 34 + rng() * 44 : 5;
+          const d = horiz ? 5 : 34 + rng() * 44;
+          addObstacleBox(x, z, w, 12 + rng() * 8, d, 0x78716c, 'wall', worldGroup);
+        }
+
+        // 3. Crates & Hay Bales
+        for (let i = 0; i < 150; i++) {
+          const x = (rng() * 2 - 1) * (HALF_WORLD - 100);
+          const z = (rng() * 2 - 1) * (HALF_WORLD - 100);
+          if (!isClear(x, z, 8)) continue;
+          const sz = 7 + rng() * 8;
+          const col = rng() > 0.45 ? 0xb45309 : 0xca8a04;
+          addObstacleBox(x, z, sz, sz, sz, col, 'crate', worldGroup);
+        }
+
+        // 4. Instanced Trees (for blazing performance across 5,424 x 5,424)
+        const treeCount = 480;
+        const trunkGeo = new THREE.CylinderGeometry(1.4, 2.1, 16, 6);
+        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.95 });
+        const crownGeo = new THREE.ConeGeometry(10.5, 28, 7);
+        const crownMat = new THREE.MeshStandardMaterial({ color: 0x1e5631, roughness: 0.85 });
+
+        const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+        const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
+        const dummy = new THREE.Object3D();
+        let placed = 0;
+        for (let i = 0; i < treeCount * 2 && placed < treeCount; i++) {
+          const x = (rng() * 2 - 1) * (HALF_WORLD - 90);
+          const z = (rng() * 2 - 1) * (HALF_WORLD - 90);
+          if (!isClear(x, z, 10)) continue;
+          const scale = 0.85 + rng() * 1.15;
+
+          dummy.position.set(x, 8 * scale, z);
+          dummy.scale.set(scale, scale, scale);
+          dummy.rotation.y = rng() * Math.PI * 2;
+          dummy.updateMatrix();
+          trunks.setMatrixAt(placed, dummy.matrix);
+
+          dummy.position.set(x, 22 * scale, z);
+          dummy.updateMatrix();
+          crowns.setMatrixAt(placed, dummy.matrix);
+
+          obstacles.push({ x, z, hw: 2.2 * scale, hd: 2.2 * scale, h: 16 * scale, type: 'tree', color: '#14532d' });
+          placed++;
+        }
+        trunks.count = placed;
+        crowns.count = placed;
+        worldGroup.add(trunks);
+        worldGroup.add(crowns);
+
+        // 5. Bushes (walk-into / crouch hiding spots!)
+        const bushGeo = new THREE.DodecahedronGeometry(6.5, 0);
+        const bushMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.9 });
+        const bushCount = 190;
+        const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
+        let bPlaced = 0;
+        for (let i = 0; i < bushCount * 2 && bPlaced < bushCount; i++) {
+          const x = (rng() * 2 - 1) * (HALF_WORLD - 90);
+          const z = (rng() * 2 - 1) * (HALF_WORLD - 90);
+          if (!isClear(x, z, 6)) continue;
+          const s = 0.8 + rng() * 1.0;
+          dummy.position.set(x, 3.2 * s, z);
+          dummy.scale.set(s * 1.2, s * 0.85, s * 1.2);
+          dummy.updateMatrix();
+          bushes.setMatrixAt(bPlaced, dummy.matrix);
+          bPlaced++;
+        }
+        bushes.count = bPlaced;
+        worldGroup.add(bushes);
+
+        // 6. Rocks
+        const rockGeo = new THREE.DodecahedronGeometry(8, 0);
+        const rockMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.92 });
+        const rockCount = 90;
+        const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+        let rPlaced = 0;
+        for (let i = 0; i < rockCount * 2 && rPlaced < rockCount; i++) {
+          const x = (rng() * 2 - 1) * (HALF_WORLD - 110);
+          const z = (rng() * 2 - 1) * (HALF_WORLD - 110);
+          if (!isClear(x, z, 10)) continue;
+          const s = 0.9 + rng() * 1.4;
+          dummy.position.set(x, 4 * s, z);
+          dummy.scale.set(s * 1.2, s * 0.85, s);
+          dummy.updateMatrix();
+          rocks.setMatrixAt(rPlaced, dummy.matrix);
+          obstacles.push({ x, z, hw: 7 * s, hd: 6 * s, h: 8 * s, type: 'rock', color: '#475569' });
+          rPlaced++;
+        }
+        rocks.count = rPlaced;
+        worldGroup.add(rocks);
+
+        scene.add(worldGroup);
+      }
+
+      // ============================================================
+      // 5. CHARACTER MESHES (Hiders & Seeker)
+      // ============================================================
+      function createCharacterMesh(bodyColor, isSeeker = false) {
+        const g = new THREE.Group();
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(3.2, 5.2, 2.0),
+          new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.5 })
+        );
+        body.position.y = 4.2;
+        body.castShadow = true;
+        g.add(body);
+
+        const head = new THREE.Mesh(
+          new THREE.BoxGeometry(2.8, 2.8, 2.8),
+          new THREE.MeshStandardMaterial({ color: isSeeker ? 0xfca5a5 : 0xfde68a, roughness: 0.45 })
+        );
+        head.position.y = 8.4;
+        head.castShadow = true;
+        g.add(head);
+
+        // Eyes / visor
+        const visor = new THREE.Mesh(
+          new THREE.BoxGeometry(2.4, 0.7, 0.4),
+          new THREE.MeshBasicMaterial({ color: isSeeker ? 0xef4444 : 0x0f172a })
+        );
+        visor.position.set(0, 8.6, 1.4);
+        g.add(visor);
+
+        // Glow beacon on seeker so hiders can recognize danger
+        if (isSeeker) {
+          const halo = new THREE.Mesh(
+            new THREE.TorusGeometry(2.6, 0.28, 8, 24),
+            new THREE.MeshBasicMaterial({ color: 0xef4444 })
+          );
+          halo.rotation.x = Math.PI / 2;
+          halo.position.y = 10.6;
+          g.add(halo);
+        }
+        return g;
+      }
+
+      // ============================================================
+      // 6. COLLISION & LINE OF SIGHT HELPERS
+      // ============================================================
+      function resolveCollisions(pos, radius) {
+        // Keep inside 5,424 x 5,424 boundary walls
+        const limit = HALF_WORLD - 16 - radius;
+        pos.x = Math.max(-limit, Math.min(limit, pos.x));
+        pos.z = Math.max(-limit, Math.min(limit, pos.z));
+
+        for (let i = 0; i < obstacles.length; i++) {
+          const o = obstacles[i];
+          const dx = pos.x - o.x;
+          const dz = pos.z - o.z;
+          // Fast reject
+          if (Math.abs(dx) > o.hw + radius || Math.abs(dz) > o.hd + radius) continue;
+
+          const ox = o.hw + radius - Math.abs(dx);
+          const oz = o.hd + radius - Math.abs(dz);
+          if (ox > 0 && oz > 0) {
+            if (ox < oz) {
+              pos.x += dx >= 0 ? ox : -ox;
+            } else {
+              pos.z += dz >= 0 ? oz : -oz;
+            }
+          }
+        }
+      }
+
+      // ============================================================
+      // 7. ROUND SETUP & FLOW
+      // ============================================================
+      function clearEntities() {
+        aiHiders.forEach(h => scene.remove(h.mesh));
+        aiHiders = [];
+        if (aiSeeker) {
+          scene.remove(aiSeeker.mesh);
+          aiSeeker = null;
+        }
+        if (player.mesh) {
+          scene.remove(player.mesh);
+          player.mesh = null;
+        }
+        if (player2.mesh) {
+          scene.remove(player2.mesh);
+          player2.mesh = null;
+        }
+      }
+
+      function setMeshBlendVisual(mesh, blended) {
+        if (!mesh) return;
+        mesh.traverse(child => {
+          if (child.isMesh && child.material) {
+            child.material.transparent = blended;
+            child.material.opacity = blended ? 0.65 : 1.0;
+            if (child.material.emissive) {
+              child.material.emissive.setHex(blended ? 0x10b981 : 0x000000);
+              child.material.emissiveIntensity = blended ? 0.35 : 0;
+            }
+          }
+        });
+      }
+
+      function getSeekDuration() {
+        // Hider mode: gets longer (harder to survive) up to Round 10
+        if (state.mode === 'hider') return Math.min(180, 65 + (state.round - 1) * 12);
+        // Seeker mode: generous timer to explore the huge world
+        return 180;
+      }
+
+      function startRound(roundNum = 1) {
+        state.round = roundNum;
+        state.screen = 'playing';
+        state.phase = 'hiding';
+        state.timer = HIDE_TIME;
+        state.stamina = 100;
+        state.isCrouching = false;
+        state.isBlended = false;
+        state.blendEnergy = 100;
+        state.lastTickSecond = -1;
+        state.lastPingTime = 0;
+        state.pingPulsePos = null;
+        state.pingPulseAlpha = 0;
+        state.aliveHiders = TOTAL_HIDERS;
+
+        clearEntities();
+
+        // Hide overlays
+        document.getElementById('titleScreen').classList.add('hidden');
+        document.getElementById('endModal').classList.add('hidden');
+        document.getElementById('hud').classList.remove('hidden');
+        document.getElementById('crosshair').classList.remove('hidden');
+
+        // Configure HUD Mode badge
+        const badge = document.getElementById('hudModeBadge');
+        if (state.mode === 'hider') {
+          badge.textContent = 'HIDER';
+          badge.className = 'px-2.5 py-1 rounded-lg bg-emerald-500/25 text-emerald-300 font-display font-bold text-xs tracking-wider uppercase';
+          document.getElementById('hudRadarHint').classList.add('hidden');
+          document.getElementById('blindfoldOverlay').classList.add('hidden');
+          document.getElementById('hudBlendBtn').classList.remove('hidden');
+          document.getElementById('blendVignette').style.opacity = '0';
+        } else {
+          badge.textContent = 'SEEKER';
+          badge.className = 'px-2.5 py-1 rounded-lg bg-rose-500/25 text-rose-300 font-display font-bold text-xs tracking-wider uppercase';
+          document.getElementById('hudRadarHint').classList.remove('hidden');
+          document.getElementById('blindfoldOverlay').classList.remove('hidden');
+          document.getElementById('hudBlendBtn').classList.add('hidden');
+          document.getElementById('blendVignette').style.opacity = '0';
+        }
+
+        // Player Spawn
+        player.pos.set(0, 0, state.mode === 'hider' ? 60 : 0);
+        player.vel.set(0, 0, 0);
+        yaw = state.mode === 'hider' ? Math.PI : 0;
+        pitch = 0;
+        camera.up.set(0, 1, 0);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(0, yaw, 0);
+
+        // Visible 3D character mesh for Player 1
+        player.mesh = createCharacterMesh(state.mode === 'seeker' ? 0xef4444 : 0x10b981, state.mode === 'seeker');
+        player.mesh.position.copy(player.pos);
+        scene.add(player.mesh);
+
+        // Player 2 Spawn (when 2 PLAYER mode is selected)
+        document.getElementById('splitDivider').classList.toggle('hidden', state.playerCount !== 2);
+        if (state.playerCount === 2) {
+          player2.pos.set(16, 0, state.mode === 'hider' ? 60 : 25);
+          player2.vel.set(0, 0, 0);
+          player2.onGround = true;
+          player2.isCrouching = false;
+          player2.isBlended = false;
+          player2.blendEnergy = 100;
+          player2.yaw = state.mode === 'hider' ? Math.PI : 0;
+          player2.alive = true;
+          player2.mesh = createCharacterMesh(0x38bdf8, false);
+          player2.mesh.position.copy(player2.pos);
+          scene.add(player2.mesh);
+        }
+
+        // Spawn AI Hiders (9 in Hider Mode + Player = 10; 10 in Seeker Mode)
+        const aiCount = state.mode === 'hider' ? Math.max(0, TOTAL_HIDERS - state.playerCount) : TOTAL_HIDERS;
+        const hiderColors = [0x38bdf8, 0x34d399, 0xa78bfa, 0xfbbf24, 0xf472b6, 0x2dd4bf, 0x60a5fa, 0xa3e635, 0xfb923c, 0xe879f9];
+
+        for (let i = 0; i < aiCount; i++) {
+          const angle = (i / aiCount) * Math.PI * 2;
+          const startDist = 24 + (i % 3) * 10;
+          const mesh = createCharacterMesh(hiderColors[i % hiderColors.length], false);
+          mesh.position.set(Math.cos(angle) * startDist, 0, Math.sin(angle) * startDist);
+          scene.add(mesh);
+
+          // Each AI chooses a target hiding spot across the map (closer in Seeker mode so finding all 10 is fun!)
+          const maxSpot = state.mode === 'seeker' ? 650 : 950;
+          const minSpot = 140;
+          const sAngle = Math.random() * Math.PI * 2;
+          const sDist = minSpot + Math.random() * (maxSpot - minSpot);
+          const target = new THREE.Vector3(Math.cos(sAngle) * sDist, 0, Math.sin(sAngle) * sDist);
+
+          aiHiders.push({
+            id: i,
+            mesh,
+            pos: mesh.position.clone(),
+            target,
+            alive: true,
+            speed: 26 + Math.random() * 10,
+            hidden: false,
+          });
+        }
+
+        // In Hider mode, spawn AI Seeker at origin
+        if (state.mode === 'hider') {
+          const sMesh = createCharacterMesh(0xef4444, true);
+          sMesh.position.set(0, 0, 0);
+          scene.add(sMesh);
+          aiSeeker = {
+            mesh: sMesh,
+            pos: sMesh.position.clone(),
+            target: new THREE.Vector3(120, 0, 120),
+            speed: 24 + (state.round - 1) * 3.8, // Faster every round!
+            detectRange: 32 + (state.round - 1) * 4.5,
+            retargetTimer: 0,
+          };
+        }
+
+        updateHUD();
+        showToast(state.mode === 'hider' ? `Round ${state.round}: HIDE! You have 30 seconds!` : `Count to 30! Hiders are scattering!`, 'bg-amber-500/90 text-slate-950');
+        if (!isTouchDevice) {
+          document.getElementById('pointerPrompt').classList.remove('hidden');
+        }
+      }
+
+      function endRound(won, title, subtitle) {
+        if (state.screen === 'ended') return;
+        state.screen = 'ended';
+        if (document.pointerLockElement) document.exitPointerLock();
+
+        document.getElementById('blindfoldOverlay').classList.add('hidden');
+        document.getElementById('pointerPrompt').classList.add('hidden');
+        document.getElementById('dangerVignette').style.opacity = '0';
+        document.getElementById('blendVignette').style.opacity = '0';
+        state.isBlended = false;
+        document.getElementById('endTitle').textContent = title;
+        document.getElementById('endSubtitle').textContent = subtitle;
+        document.getElementById('endStatRound').textContent = `${state.round} / ${MAX_ROUNDS}`;
+        document.getElementById('endStatAlive').textContent = `${state.aliveHiders} / ${TOTAL_HIDERS}`;
+
+        const nextBtn = document.getElementById('nextRoundBtn');
+        if (won && state.round < MAX_ROUNDS && state.mode === 'hider') {
+          nextBtn.textContent = `ROUND ${state.round + 1}`;
+          nextBtn.classList.remove('hidden');
+        } else if (won && state.mode === 'seeker') {
+          nextBtn.textContent = 'PLAY AGAIN';
+          nextBtn.classList.remove('hidden');
+        } else {
+          nextBtn.textContent = 'RETRY ROUND';
+          nextBtn.classList.remove('hidden');
+        }
+
+        document.getElementById('endModal').classList.remove('hidden');
+        if (won) sfxWin(); else sfxLose();
+      }
+
+      let toastTimeout = null;
+      function showToast(msg, colorClass = 'bg-slate-800/90 text-white') {
+        const el = document.getElementById('statusToast');
+        el.textContent = msg;
+        el.className = `fixed top-16 left-1/2 -translate-x-1/2 z-30 px-5 py-2 rounded-full font-display text-sm md:text-base font-semibold shadow-2xl border border-white/20 pointer-events-none ${colorClass}`;
+        el.classList.remove('hidden');
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => el.classList.add('hidden'), 2600);
+      }
+
+      // ============================================================
+      // 8. UPDATE LOOP
+      // ============================================================
+      function formatTime(sec) {
+        const s = Math.max(0, Math.ceil(sec));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+      }
+
+      function updateHUD() {
+        document.getElementById('hudRound').textContent = state.round;
+        document.getElementById('hudAlive').textContent = state.aliveHiders;
+        document.getElementById('hudTimer').textContent = formatTime(state.timer);
+        document.getElementById('hudPhaseLabel').textContent = state.phase === 'hiding' ? 'COUNTING / HIDING' : 'SEEKING';
+        document.getElementById('hudStaminaBar').style.width = `${state.stamina}%`;
+        const crouchBadge = document.getElementById('hudCrouchBadge');
+        if (state.isBlended) {
+          crouchBadge.textContent = 'BLENDED';
+          crouchBadge.classList.remove('hidden');
+        } else if (state.isCrouching) {
+          crouchBadge.textContent = 'HIDDEN';
+          crouchBadge.classList.remove('hidden');
+        } else {
+          crouchBadge.classList.add('hidden');
+        }
+        document.getElementById('hudBlendPct').textContent = `${Math.round(state.blendEnergy)}%`;
+        document.getElementById('hudBlendLabel').textContent = state.isBlended ? 'BLENDED (B)' : 'BLEND (B)';
+        document.getElementById('hudBlendBtn').classList.toggle('bg-emerald-500/40', state.isBlended);
+        document.getElementById('hudCoords').textContent = `X: ${Math.round(player.pos.x)}  Z: ${Math.round(player.pos.z)}`;
+
+        // Compass
+        const deg = ((-yaw * 180) / Math.PI % 360 + 360) % 360;
+        const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+        document.getElementById('hudCompass').textContent = dirs[Math.round(deg / 45) % 8];
+      }
+
+      function updatePlayer(dt) {
+        // Seeker cannot move during the 30-second countdown
+        if (state.mode === 'seeker' && state.phase === 'hiding') {
+          if (player.mesh) {
+            player.mesh.position.copy(player.pos);
+            player.mesh.rotation.y = yaw + Math.PI;
+          }
+          const camDist = 20;
+          camera.position.set(
+            player.pos.x + Math.sin(yaw) * camDist,
+            player.pos.y + 11.5,
+            player.pos.z + Math.cos(yaw) * camDist
+          );
+          camera.up.set(0, 1, 0);
+          camera.rotation.order = 'YXZ';
+          camera.rotation.set(pitch, yaw, 0);
+          return;
+        }
+
+        const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+        const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const move = new THREE.Vector3();
+
+        if (keys['KeyW'] || (state.playerCount === 1 && keys['ArrowUp'])) move.add(forward);
+        if (keys['KeyS'] || (state.playerCount === 1 && keys['ArrowDown'])) move.sub(forward);
+        if (keys['KeyD'] || (state.playerCount === 1 && keys['ArrowRight'])) move.add(right);
+        if (keys['KeyA'] || (state.playerCount === 1 && keys['ArrowLeft'])) move.sub(right);
+
+        const wantsSprint = (keys['ShiftLeft'] || keys['ShiftRight'] || keys['TouchSprint']) && !state.isCrouching && move.lengthSq() > 0;
+        if (wantsSprint && state.stamina > 2) {
+          state.isSprinting = true;
+          state.stamina = Math.max(0, state.stamina - 28 * dt);
+        } else {
+          state.isSprinting = false;
+          state.stamina = Math.min(100, state.stamina + 18 * dt);
+        }
+
+        const speed = state.isCrouching ? 16 : (state.isSprinting ? 48 : 31);
+        if (move.lengthSq() > 0) {
+          move.normalize().multiplyScalar(speed * dt);
+          player.pos.add(move);
+          state.footstepAccum += speed * dt;
+          if (state.footstepAccum > (state.isCrouching ? 22 : 16)) {
+            state.footstepAccum = 0;
+            sfxFootstep();
+          }
+        }
+
+        if ((keys['Space'] || keys['TouchJump']) && player.onGround) {
+          player.vel.y = 32;
+          player.onGround = false;
+        }
+        player.vel.y -= 78 * dt;
+        player.pos.y += player.vel.y * dt;
+        if (player.pos.y <= 0) {
+          player.pos.y = 0;
+          player.vel.y = 0;
+          player.onGround = true;
+        }
+
+        resolveCollisions(player.pos, player.radius);
+
+        if (state.isBlended) {
+          state.blendEnergy = Math.max(0, state.blendEnergy - (100 / 90) * dt); // Lasts 90 seconds (1 1/2 minutes)
+          document.getElementById('blendVignette').style.opacity = '1';
+          if (state.blendEnergy <= 0) {
+            state.isBlended = false;
+            document.getElementById('blendVignette').style.opacity = '0';
+          }
+        } else {
+          state.blendEnergy = Math.min(100, state.blendEnergy + 9 * dt);
+          document.getElementById('blendVignette').style.opacity = '0';
+        }
+
+        // Smooth crouch eye height & 3rd-person camera follow
+        const targetEye = state.isCrouching ? player.eyeHeightCrouch : player.eyeHeightStand;
+        player.currentEyeHeight += (targetEye - player.currentEyeHeight) * Math.min(1, dt * 12);
+
+        if (player.mesh) {
+          player.mesh.visible = true;
+          player.mesh.position.copy(player.pos);
+          player.mesh.rotation.y = yaw + Math.PI;
+          player.mesh.scale.y = state.isCrouching ? 0.65 : 1.0;
+          setMeshBlendVisual(player.mesh, state.isBlended);
+        }
+
+        const camDist = 20;
+        const camHeight = state.isCrouching ? 8.5 : 11.5;
+        camera.position.set(
+          player.pos.x + Math.sin(yaw) * camDist,
+          player.pos.y + camHeight,
+          player.pos.z + Math.cos(yaw) * camDist
+        );
+        camera.up.set(0, 1, 0);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(pitch, yaw, 0);
+
+        // Update Player 2 (2-Player Split Screen)
+        if (state.playerCount === 2 && player2.mesh) {
+          const p2Forward = new THREE.Vector3(-Math.sin(player2.yaw), 0, -Math.cos(player2.yaw));
+          const p2Right = new THREE.Vector3(Math.cos(player2.yaw), 0, -Math.sin(player2.yaw));
+          const p2Move = new THREE.Vector3();
+
+          if (keys['ArrowUp']) p2Move.add(p2Forward);
+          if (keys['ArrowDown']) p2Move.sub(p2Forward);
+          if (keys['ArrowRight']) player2.yaw -= 2.4 * dt;
+          if (keys['ArrowLeft']) player2.yaw += 2.4 * dt;
+
+          const p2Speed = player2.isCrouching ? 16 : 31;
+          if (p2Move.lengthSq() > 0) {
+            p2Move.normalize().multiplyScalar(p2Speed * dt);
+            player2.pos.add(p2Move);
+          }
+
+          if (keys['Slash'] && player2.onGround) {
+            player2.vel.y = 32;
+            player2.onGround = false;
+          }
+          player2.vel.y -= 78 * dt;
+          player2.pos.y += player2.vel.y * dt;
+          if (player2.pos.y <= 0) {
+            player2.pos.y = 0;
+            player2.vel.y = 0;
+            player2.onGround = true;
+          }
+
+          resolveCollisions(player2.pos, player2.radius);
+
+          if (player2.isBlended) {
+            player2.blendEnergy = Math.max(0, player2.blendEnergy - (100 / 90) * dt); // Lasts 90 seconds (1 1/2 minutes)
+            if (player2.blendEnergy <= 0) player2.isBlended = false;
+          } else {
+            player2.blendEnergy = Math.min(100, player2.blendEnergy + 9 * dt);
+          }
+
+          player2.mesh.position.copy(player2.pos);
+          player2.mesh.rotation.y = player2.yaw + Math.PI;
+          player2.mesh.scale.y = player2.isCrouching ? 0.65 : 1.0;
+          setMeshBlendVisual(player2.mesh, player2.isBlended);
+
+          const p2CamHeight = player2.isCrouching ? 8.5 : 11.5;
+          camera2.position.set(
+            player2.pos.x + Math.sin(player2.yaw) * camDist,
+            player2.pos.y + p2CamHeight,
+            player2.pos.z + Math.cos(player2.yaw) * camDist
+          );
+          camera2.up.set(0, 1, 0);
+          camera2.rotation.order = 'YXZ';
+          camera2.rotation.set(0, player2.yaw, 0);
+        }
+      }
+
+      function updateAI(dt) {
+        // 1. AI Hiders move to their hiding spots during countdown
+        aiHiders.forEach(h => {
+          if (!h.alive) return;
+          if (state.phase === 'hiding' || !h.hidden) {
+            const toTarget = new THREE.Vector3().subVectors(h.target, h.pos);
+            toTarget.y = 0;
+            const dist = toTarget.length();
+            if (dist > 6) {
+              toTarget.normalize().multiplyScalar(h.speed * dt);
+              h.pos.add(toTarget);
+              resolveCollisions(h.pos, 1.8);
+              h.mesh.position.copy(h.pos);
+              h.mesh.lookAt(h.target.x, 0, h.target.z);
+            } else {
+              h.hidden = true;
+              // Slightly crouch down when hidden
+              h.mesh.scale.y = 0.72;
+            }
+          }
+
+          // In Seeker Mode: check if player catches this hider
+          if (state.mode === 'seeker' && state.phase === 'seeking') {
+            const d = Math.hypot(player.pos.x - h.pos.x, player.pos.z - h.pos.z);
+            if (d < 13) {
+              h.alive = false;
+              scene.remove(h.mesh);
+              state.aliveHiders--;
+              sfxCatch();
+              showToast(`Found a hider! ${state.aliveHiders} remaining!`, 'bg-emerald-500/90 text-slate-950');
+              if (state.aliveHiders <= 0) {
+                endRound(true, 'ALL HIDERS FOUND!', 'Incredible hunting across the 5,424 × 5,424 world!');
+              }
+            }
+          }
+        });
+
+        // 2. Seeker Mode Radar Hint (nearest hider)
+        if (state.mode === 'seeker' && state.phase === 'seeking') {
+          let nearest = null;
+          let minD = Infinity;
+          aiHiders.forEach(h => {
+            if (!h.alive) return;
+            const d = Math.hypot(player.pos.x - h.pos.x, player.pos.z - h.pos.z);
+            if (d < minD) { minD = d; nearest = h; }
+          });
+
+          const radarEl = document.getElementById('hudRadarText');
+          if (nearest) {
+            if (minD < 60) radarEl.textContent = `🔥 BURNING (${Math.round(minD)}m)`;
+            else if (minD < 150) radarEl.textContent = `♨️ HOT (${Math.round(minD)}m)`;
+            else if (minD < 320) radarEl.textContent = `🌤 WARM (${Math.round(minD)}m)`;
+            else radarEl.textContent = `❄️ COLD (${Math.round(minD)}m)`;
+
+            // Subtle periodic radar pulse on minimap
+            state.lastPingTime += dt;
+            if (state.lastPingTime > 4.5) {
+              state.lastPingTime = 0;
+              state.pingPulsePos = { x: nearest.pos.x, z: nearest.pos.z };
+              state.pingPulseAlpha = 1.0;
+              sfxPing();
+            }
+          }
+          if (state.pingPulseAlpha > 0) {
+            state.pingPulseAlpha = Math.max(0, state.pingPulseAlpha - dt * 0.4);
+          }
+        }
+
+        // 3. Hider Mode: AI Seeker hunts
+        if (state.mode === 'hider' && aiSeeker && state.phase === 'seeking') {
+          aiSeeker.retargetTimer -= dt;
+          const distToPlayer = Math.hypot(aiSeeker.pos.x - player.pos.x, aiSeeker.pos.z - player.pos.z);
+          const effectiveDetect = aiSeeker.detectRange * (state.isCrouching ? 0.65 : 1.0);
+
+          // Higher rounds bias seeker toward player or closest AI hider more often (ignored when blended!)
+          const chasePlayer = !state.isBlended && (distToPlayer < effectiveDetect * 2.4 || (state.round >= 4 && Math.random() < 0.015 * state.round));
+          if (chasePlayer && distToPlayer < effectiveDetect * 3.0) {
+            aiSeeker.target.copy(player.pos);
+          } else if (aiSeeker.retargetTimer <= 0) {
+            aiSeeker.retargetTimer = Math.max(2.2, 6.5 - state.round * 0.4);
+            const aliveList = aiHiders.filter(h => h.alive);
+            if (aliveList.length > 0 && Math.random() < 0.65) {
+              const pick = aliveList[Math.floor(Math.random() * aliveList.length)];
+              aiSeeker.target.copy(pick.pos);
+            } else {
+              aiSeeker.target.set(
+                player.pos.x + (Math.random() - 0.5) * 450,
+                0,
+                player.pos.z + (Math.random() - 0.5) * 450
+              );
+            }
+          }
+
+          const toT = new THREE.Vector3().subVectors(aiSeeker.target, aiSeeker.pos);
+          toT.y = 0;
+          if (toT.length() > 4) {
+            toT.normalize().multiplyScalar(aiSeeker.speed * dt);
+            aiSeeker.pos.add(toT);
+            resolveCollisions(aiSeeker.pos, 2.0);
+            aiSeeker.mesh.position.copy(aiSeeker.pos);
+            aiSeeker.mesh.lookAt(aiSeeker.target.x, 0, aiSeeker.target.z);
+          }
+
+          // Danger vignette when seeker is close
+          const dangerEl = document.getElementById('dangerVignette');
+          if (distToPlayer < 120) {
+            dangerEl.style.opacity = String(Math.min(0.85, (120 - distToPlayer) / 100));
+          } else {
+            dangerEl.style.opacity = '0';
+          }
+
+          // Check AI hider catches
+          aiHiders.forEach(h => {
+            if (!h.alive) return;
+            const d = Math.hypot(aiSeeker.pos.x - h.pos.x, aiSeeker.pos.z - h.pos.z);
+            if (d < 12) {
+              h.alive = false;
+              scene.remove(h.mesh);
+              state.aliveHiders--;
+              showToast(`Another hider was caught! ${state.aliveHiders} left.`, 'bg-rose-500/85 text-white');
+            }
+          });
+
+          // Check if player got caught! (Seeker cannot spot you while blended)
+          if (!state.isBlended && distToPlayer < (state.isCrouching ? 10.5 : 13.5)) {
+            endRound(false, 'YOU WERE FOUND!', `The Seeker spotted you in Round ${state.round}. Try using Blend (B) or crouching behind cover!`);
+          }
+        }
+      }
+
+      // ============================================================
+      // 9. MINIMAP RENDERER
+      // ============================================================
+      const minimapCanvas = document.getElementById('minimapCanvas');
+      const mctx = minimapCanvas.getContext('2d');
+
+      function drawMinimap() {
+        const w = minimapCanvas.width;
+        const h = minimapCanvas.height;
+        const scale = w / 1600; // Local tactical radar view centered on player (1600m window)
+        const cx = w / 2;
+        const cy = h / 2;
+
+        mctx.clearRect(0, 0, w, h);
+        mctx.fillStyle = '#1e293b';
+        mctx.fillRect(0, 0, w, h);
+
+        // Roads
+        mctx.fillStyle = '#334155';
+        const roadX = cx + (0 - player.pos.x) * scale;
+        const roadZ = cy + (0 - player.pos.z) * scale;
+        mctx.fillRect(roadX - 2, 0, 4, h);
+        mctx.fillRect(0, roadZ - 2, w, 4);
+
+        // Nearby obstacles
+        for (let i = 0; i < obstacles.length; i++) {
+          const o = obstacles[i];
+          const dx = (o.x - player.pos.x) * scale;
+          const dz = (o.z - player.pos.z) * scale;
+          if (Math.abs(dx) > cx + 8 || Math.abs(dz) > cy + 8) continue;
+          mctx.fillStyle = o.type === 'building' ? '#94a3b8' : o.type === 'tree' ? '#166534' : '#64748b';
+          const rw = Math.max(2, o.hw * 2 * scale);
+          const rd = Math.max(2, o.hd * 2 * scale);
+          mctx.fillRect(cx + dx - rw / 2, cy + dz - rd / 2, rw, rd);
+        }
+
+        // World boundary border
+        mctx.strokeStyle = '#ef4444';
+        mctx.lineWidth = 2;
+        mctx.strokeRect(
+          cx + (-HALF_WORLD - player.pos.x) * scale,
+          cy + (-HALF_WORLD - player.pos.z) * scale,
+          WORLD_SIZE * scale,
+          WORLD_SIZE * scale
+        );
+
+        // Radar ping pulse (Seeker mode)
+        if (state.mode === 'seeker' && state.pingPulsePos && state.pingPulseAlpha > 0) {
+          const px = cx + (state.pingPulsePos.x - player.pos.x) * scale;
+          const pz = cy + (state.pingPulsePos.z - player.pos.z) * scale;
+          mctx.beginPath();
+          mctx.arc(px, pz, 6 + (1 - state.pingPulseAlpha) * 14, 0, Math.PI * 2);
+          mctx.strokeStyle = `rgba(56, 189, 248, ${state.pingPulseAlpha})`;
+          mctx.lineWidth = 2;
+          mctx.stroke();
+        }
+
+        // Show seeker on minimap in Hider mode if close
+        if (state.mode === 'hider' && aiSeeker && state.phase === 'seeking') {
+          const sx = cx + (aiSeeker.pos.x - player.pos.x) * scale;
+          const sz = cy + (aiSeeker.pos.z - player.pos.z) * scale;
+          if (Math.hypot(sx - cx, sz - cy) < cx - 4) {
+            mctx.fillStyle = '#ef4444';
+            mctx.beginPath();
+            mctx.arc(sx, sz, 4, 0, Math.PI * 2);
+            mctx.fill();
+          }
+        }
+
+        // Player arrow at center
+        mctx.save();
+        mctx.translate(cx, cy);
+        mctx.rotate(-yaw);
+        mctx.fillStyle = state.mode === 'hider' ? '#34d399' : '#fb7185';
+        mctx.beginPath();
+        mctx.moveTo(0, -6);
+        mctx.lineTo(4.5, 5);
+        mctx.lineTo(-4.5, 5);
+        mctx.closePath();
+        mctx.fill();
+        mctx.restore();
+      }
+
+      // ============================================================
+      // 10. MAIN ANIMATION LOOP
+      // ============================================================
+      let lastTime = performance.now();
+      let titleAngle = 0;
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+
+        if (state.screen === 'title') {
+          // Smooth, completely level flyover camera on the title screen
+          titleAngle += dt * 0.09;
+          camera.position.set(Math.cos(titleAngle) * 280, 120, Math.sin(titleAngle) * 280);
+          camera.up.set(0, 1, 0);
+          camera.rotation.order = 'YXZ';
+          camera.lookAt(0, 12, 0);
+          camera.rotation.z = 0;
+          renderer.render(scene, camera);
+          return;
+        }
+
+        if (state.screen === 'playing') {
+          // Timer
+          state.timer -= dt;
+          const secInt = Math.ceil(state.timer);
+          if (state.phase === 'hiding') {
+            if (state.mode === 'seeker') {
+              document.getElementById('blindfoldCount').textContent = Math.max(0, secInt);
+            }
+            if (secInt !== state.lastTickSecond && secInt <= 5 && secInt > 0) {
+              sfxTick(true);
+            } else if (secInt !== state.lastTickSecond && secInt > 5 && secInt <= 30) {
+              sfxTick(false);
+            }
+            state.lastTickSecond = secInt;
+
+            if (state.timer <= 0) {
+              state.phase = 'seeking';
+              state.timer = getSeekDuration();
+              document.getElementById('blindfoldOverlay').classList.add('hidden');
+              sfxWhistle();
+              showToast(
+                state.mode === 'hider' ? 'SEEKER IS COMING! STAY HIDDEN!' : 'GO! FIND ALL 10 HIDERS!',
+                'bg-rose-500/95 text-white'
+              );
+            }
+          } else {
+            // Seeking phase timer ended
+            if (state.timer <= 0) {
+              if (state.mode === 'hider') {
+                if (state.round >= MAX_ROUNDS) {
+                  endRound(true, 'CHAMPION!', 'You survived all 10 rounds of HIDESEK!');
+                } else {
+                  endRound(true, `ROUND ${state.round} CLEAR!`, 'You outsmarted the Seeker! Next round gets harder.');
+                }
+              } else {
+                endRound(false, "TIME'S UP!", `You left ${state.aliveHiders} hider(s) unfound.`);
+              }
+            }
+          }
+
+          updatePlayer(dt);
+          updateAI(dt);
+          updateHUD();
+          drawMinimap();
+        }
+
+        // Enforce strictly zero roll/tilt on every rendered frame
+        camera.up.set(0, 1, 0);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.z = 0;
+
+        if (state.playerCount === 2 && state.screen === 'playing') {
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+          const halfW = Math.floor(w / 2);
+
+          renderer.setScissorTest(true);
+
+          // Left half: Player 1
+          camera.aspect = halfW / h;
+          camera.updateProjectionMatrix();
+          renderer.setViewport(0, 0, halfW, h);
+          renderer.setScissor(0, 0, halfW, h);
+          renderer.render(scene, camera);
+
+          // Right half: Player 2
+          camera2.aspect = (w - halfW) / h;
+          camera2.updateProjectionMatrix();
+          renderer.setViewport(halfW, 0, w - halfW, h);
+          renderer.setScissor(halfW, 0, w - halfW, h);
+          camera2.up.set(0, 1, 0);
+          camera2.rotation.order = 'YXZ';
+          camera2.rotation.z = 0;
+          renderer.render(scene, camera2);
+
+          renderer.setScissorTest(false);
+        } else {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+          renderer.render(scene, camera);
+        }
+      }
+
+      // ============================================================
+      // 11. EVENT LISTENERS & INPUT
+      // ============================================================
+      const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+      if (isTouchDevice) {
+        document.getElementById('touchControls').classList.remove('hidden');
+      }
+
+      function toggleBlend() {
+        if (state.screen !== 'playing' || state.mode !== 'hider') return;
+        if (!state.isBlended && state.blendEnergy < 10) {
+          showToast('Blend is still recharging!', 'bg-slate-800/90 text-amber-300');
+          return;
+        }
+        state.isBlended = !state.isBlended;
+        if (state.isBlended) {
+          playTone(620, 0.14, 'sine', 0.08, 920);
+          showToast('Blended! Seeker cannot see you.', 'bg-emerald-500/90 text-slate-950');
+        } else {
+          playTone(460, 0.1, 'sine', 0.06, 300);
+        }
+      }
+
+      window.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+        if (e.code === 'KeyC' && state.screen === 'playing') {
+          state.isCrouching = !state.isCrouching;
+        }
+        if (e.code === 'KeyB' && state.screen === 'playing') {
+          toggleBlend();
+        }
+        if (e.code === 'KeyM' && state.screen === 'playing' && state.playerCount === 2) {
+          player2.isCrouching = !player2.isCrouching;
+        }
+        if (e.code === 'Enter' && state.screen === 'playing' && state.playerCount === 2) {
+          if (player2.isBlended || player2.blendEnergy >= 10) {
+            player2.isBlended = !player2.isBlended;
+          }
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+      });
+
+      // Mouse look (Pointer lock + fallback drag)
+      canvas.addEventListener('click', () => {
+        if (state.screen === 'playing' && !isTouchDevice && document.pointerLockElement !== canvas) {
+          canvas.requestPointerLock?.();
+        }
+      });
+
+      document.addEventListener('pointerlockchange', () => {
+        state.pointerLocked = document.pointerLockElement === canvas;
+        document.getElementById('pointerPrompt').classList.toggle('hidden', state.pointerLocked || state.screen !== 'playing' || isTouchDevice);
+      });
+
+      document.addEventListener('mousemove', (e) => {
+        if (state.screen !== 'playing') return;
+        if (state.pointerLocked) {
+          yaw -= e.movementX * 0.0022;
+          pitch = Math.max(-1.35, Math.min(1.35, pitch - e.movementY * 0.0022));
+        } else if (isDragging) {
+          const dx = e.clientX - lastMouseX;
+          const dy = e.clientY - lastMouseY;
+          lastMouseX = e.clientX;
+          lastMouseY = e.clientY;
+          yaw -= dx * 0.004;
+          pitch = Math.max(-1.35, Math.min(1.35, pitch - dy * 0.004));
+        }
+      });
+
+      canvas.addEventListener('mousedown', (e) => {
+        isDragging = true;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+      });
+      window.addEventListener('mouseup', () => { isDragging = false; });
+
+      // Touch swipe look
+      let touchId = null, lastTx = 0, lastTy = 0;
+      canvas.addEventListener('touchstart', (e) => {
+        const t = e.changedTouches[0];
+        touchId = t.identifier;
+        lastTx = t.clientX;
+        lastTy = t.clientY;
+      }, { passive: true });
+      canvas.addEventListener('touchmove', (e) => {
+        for (const t of e.changedTouches) {
+          if (t.identifier === touchId) {
+            const dx = t.clientX - lastTx;
+            const dy = t.clientY - lastTy;
+            lastTx = t.clientX;
+            lastTy = t.clientY;
+            yaw -= dx * 0.0055;
+            pitch = Math.max(-1.35, Math.min(1.35, pitch - dy * 0.0055));
+          }
+        }
+      }, { passive: true });
+
+      // On-screen touch buttons
+      document.querySelectorAll('#touchControls button[data-key]').forEach(btn => {
+        const k = btn.dataset.key;
+        btn.addEventListener('touchstart', (e) => { e.preventDefault(); keys[k] = true; });
+        btn.addEventListener('touchend', (e) => { e.preventDefault(); keys[k] = false; });
+      });
+      document.getElementById('touchJumpBtn').addEventListener('touchstart', (e) => { e.preventDefault(); keys['TouchJump'] = true; });
+      document.getElementById('touchJumpBtn').addEventListener('touchend', (e) => { e.preventDefault(); keys['TouchJump'] = false; });
+      document.getElementById('touchSprintBtn').addEventListener('touchstart', (e) => { e.preventDefault(); keys['TouchSprint'] = true; });
+      document.getElementById('touchSprintBtn').addEventListener('touchend', (e) => { e.preventDefault(); keys['TouchSprint'] = false; });
+      document.getElementById('touchCrouchBtn').addEventListener('touchstart', (e) => { e.preventDefault(); state.isCrouching = !state.isCrouching; });
+      document.getElementById('touchBlendBtn').addEventListener('touchstart', (e) => { e.preventDefault(); toggleBlend(); });
+      document.getElementById('hudBlendBtn').addEventListener('click', toggleBlend);
+
+      // Title screen mode selection
+      const hiderBtn = document.getElementById('selectHiderBtn');
+      const seekerBtn = document.getElementById('selectSeekerBtn');
+      const p1Btn = document.getElementById('select1PBtn');
+      const p2Btn = document.getElementById('select2PBtn');
+
+      p1Btn.addEventListener('click', () => {
+        state.playerCount = 1;
+        p1Btn.className = 'btn-arcade px-5 py-2 rounded-xl border-2 border-sky-400 bg-sky-500/25 text-sky-100 font-display text-sm font-bold cursor-pointer';
+        p2Btn.className = 'btn-arcade px-5 py-2 rounded-xl border-2 border-white/15 bg-slate-800/60 text-slate-300 font-display text-sm font-bold cursor-pointer';
+      });
+      p2Btn.addEventListener('click', () => {
+        state.playerCount = 2;
+        p2Btn.className = 'btn-arcade px-5 py-2 rounded-xl border-2 border-sky-400 bg-sky-500/25 text-sky-100 font-display text-sm font-bold cursor-pointer';
+        p1Btn.className = 'btn-arcade px-5 py-2 rounded-xl border-2 border-white/15 bg-slate-800/60 text-slate-300 font-display text-sm font-bold cursor-pointer';
+      });
+
+      hiderBtn.addEventListener('click', () => {
+        state.mode = 'hider';
+        hiderBtn.className = 'btn-arcade text-left p-5 rounded-2xl border-2 border-emerald-400 bg-emerald-500/20 shadow-[0_0_25px_rgba(16,185,129,0.28)] cursor-pointer';
+        seekerBtn.className = 'btn-arcade text-left p-5 rounded-2xl border-2 border-white/15 bg-slate-800/60 hover:border-rose-400/60 cursor-pointer';
+      });
+      seekerBtn.addEventListener('click', () => {
+        state.mode = 'seeker';
+        seekerBtn.className = 'btn-arcade text-left p-5 rounded-2xl border-2 border-rose-400 bg-rose-500/20 shadow-[0_0_25px_rgba(244,63,94,0.28)] cursor-pointer';
+        hiderBtn.className = 'btn-arcade text-left p-5 rounded-2xl border-2 border-white/15 bg-slate-800/60 hover:border-emerald-400/60 cursor-pointer';
+      });
+
+      document.getElementById('playBtn').addEventListener('click', () => {
+        ensureAudio();
+        startRound(1);
+      });
+
+      function toggleMute() {
+        state.muted = !state.muted;
+        const icon = state.muted ? '🔇' : '🔊';
+        document.getElementById('titleMuteBtn').textContent = icon;
+        document.getElementById('hudMuteBtn').textContent = icon;
+      }
+      document.getElementById('titleMuteBtn').addEventListener('click', toggleMute);
+      document.getElementById('hudMuteBtn').addEventListener('click', toggleMute);
+
+      function goToMenu() {
+        if (document.pointerLockElement) document.exitPointerLock();
+        state.screen = 'title';
+        document.getElementById('hud').classList.add('hidden');
+        document.getElementById('splitDivider').classList.add('hidden');
+        document.getElementById('endModal').classList.add('hidden');
+        document.getElementById('blindfoldOverlay').classList.add('hidden');
+        document.getElementById('pointerPrompt').classList.add('hidden');
+        document.getElementById('crosshair').classList.add('hidden');
+        document.getElementById('dangerVignette').style.opacity = '0';
+        document.getElementById('blendVignette').style.opacity = '0';
+        state.isBlended = false;
+        document.getElementById('titleScreen').classList.remove('hidden');
+      }
+      document.getElementById('hudMenuBtn').addEventListener('click', goToMenu);
+      document.getElementById('returnMenuBtn').addEventListener('click', goToMenu);
+
+      document.getElementById('nextRoundBtn').addEventListener('click', () => {
+        if (state.mode === 'hider') {
+          const wonLast = document.getElementById('endTitle').textContent.includes('CLEAR');
+          const nextR = wonLast && state.round < MAX_ROUNDS ? state.round + 1 : (document.getElementById('endTitle').textContent.includes('CHAMPION') ? 1 : state.round);
+          startRound(nextR);
+        } else {
+          startRound(1);
+        }
+      });
+
+      // Boot world and start loop on load
+      window.addEventListener('resize', () => {
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+      });
+
+      window.onload = function () {
+        buildWorld();
+        requestAnimationFrame(animate);
+      };
+    })();
+  </script>
+</body>
+</html>
